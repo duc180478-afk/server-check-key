@@ -8,7 +8,7 @@ define('DB_PATH', __DIR__ . '/data/keys.db');
 define('ADMIN_PASSWORD_HASH', getenv('ADMIN_PASSWORD_HASH') ?: '$2a$10$/nEUgCdjmiSe/1ljkvdIPOuv8qZeoQvO9Cw8ZTsYyzrvlAVJueBMS'); // hash cho "admin123"
 
 // Cấu hình Telegram Bot
-define('TELEGRAM_BOT_TOKEN', getenv('TELEGRAM_BOT_TOKEN') ?: '8430522560:AAGCEgynTxlzlSrgc_0_EUq1_3I1bPTvOTQ');
+define('TELEGRAM_BOT_TOKEN', getenv('TELEGRAM_BOT_TOKEN') ?: '8430522560:AAEZ8T7Kyz5nVLww6nYs9g4oCIiAqxuXcDE');
 
 // Danh sách admin chat IDs (có thể thêm nhiều)
  $adminIds = ['8496514219', '8361524404'];
@@ -21,4 +21,8 @@ define('BOT_WEBHOOK_URL', getenv('BOT_WEBHOOK_URL') ?: 'https://getkey2.onrender
 define('CHIMERA_STRICT_SHIELD', getenv('CHIMERA_STRICT_SHIELD') !== '0');
 // Chỉ cho phép key=DEBUG_BYPASS khi đặt CHIMERA_ALLOW_DEBUG_BYPASS=1
 define('CHIMERA_ALLOW_DEBUG_BYPASS', getenv('CHIMERA_ALLOW_DEBUG_BYPASS') === '1');
-define('CHIMERA_CRACK_NOTICE', 'Crack cái con cặc ba mày hahahaah');
+define('CHIMERA_CRACK_NOTICE', 'Crack cái con cặc');
+
+// === CHIMERA UPLOADER ADMIN SYNC SECRET ===
+// Doi bang bien moi truong CHIMERA_SYNC_SECRET tren Render neu muon bao mat rieng
+define('CHIMERA_SYNC_SECRET', getenv('CHIMERA_SYNC_SECRET') ?: 'CHIMERA_SYNC_MDUCDZ_2026');
