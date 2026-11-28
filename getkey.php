@@ -1,5 +1,7 @@
 <?php
+session_start();
 require_once __DIR__ . '/keygen_functions.php';
+$keygenCsrf = getKeygenCsrfToken();
 
  $durationOptionsForJs = [];
 foreach ($KEYGEN_DURATIONS as $durationKey => $durationConfig) {
@@ -642,8 +644,8 @@ form.addEventListener('submit', async e=>{
   if(!gameValue.value){ showToast('Vui lòng chọn ứng dụng trước khi tạo key.'); return; }
   generateBtn.disabled=true; generateBtn.textContent='Đang xử lý…';
   try{
-    const fd=new FormData(form); fd.set('action','create');
-    const res=await fetch('getkey_action.php',{method:'POST',body:fd,credentials:'same-origin'});
+    const fd=new FormData(form); fd.set('action','create'); fd.set('csrf',<?= json_encode($keygenCsrf) ?>);
+    const res=await fetch('getkey_action.php',{method:'POST',body:fd,credentials:'same-origin',headers:{'X-Requested-With':'XMLHttpRequest'}});
     const data=await res.json();
     if(!res.ok || data.status!=='success'){ showToast(data.message || 'Có lỗi xảy ra. Vui lòng thử lại.'); return; }
 
@@ -668,8 +670,8 @@ unlockBtn.addEventListener('click', async()=>{
   if(!pendingUnlockUrl) return;
   unlockBtn.disabled=true; unlockBtn.querySelector('span').textContent='Đang chuyển hướng…';
   try{
-    const fd=new FormData(); fd.set('action','begin_link4m');
-    const res=await fetch('getkey_action.php',{method:'POST',body:fd,credentials:'same-origin'});
+    const fd=new FormData(); fd.set('action','begin_link4m'); fd.set('csrf',<?= json_encode($keygenCsrf) ?>);
+    const res=await fetch('getkey_action.php',{method:'POST',body:fd,credentials:'same-origin',headers:{'X-Requested-With':'XMLHttpRequest'}});
     const data=await res.json();
     if(!res.ok || data.status!=='success'){
       showToast(data.message || 'Không thể bắt đầu vượt link.');
