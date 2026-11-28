@@ -134,7 +134,7 @@ function resolveImgbbUrl(string $url): string {
         $html = (string)@file_get_contents($u);
     }
     if ($html !== '') {
-        if (preg_match('#<meta[^>]+property=["']og:image["'][^>]+content=["'](https?://i\.ibb\.co/[^"']+)["']#i', $html, $m)) {
+        if (preg_match('#<meta[^>]+property=["\']og:image["\'][^>]+content=["\'](https?://i\.ibb\.co/[^"\']+)["\']#i', $html, $m)) {
             return html_entity_decode($m[1], ENT_QUOTES, 'UTF-8');
         }
         if (preg_match('#https?://i\.ibb\.co/[A-Za-z0-9/_.-]+\.(?:png|jpe?g|webp|gif)#i', $html, $m)) {
