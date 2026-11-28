@@ -3,6 +3,10 @@
 // Các hàm phục vụ trang lấy key miễn phí (getkey + claim)
 // + block cuối: cấu hình app/Telegram qua database (quản trị tại admin/config.php)
 
+if (PHP_SAPI !== 'cli' && realpath($_SERVER['SCRIPT_FILENAME'] ?? '') === realpath(__FILE__)) {
+    http_response_code(403);
+    exit('Forbidden');
+}
 require_once __DIR__ . '/config.php';
 require_once __DIR__ . '/functions.php';
 
@@ -66,9 +70,78 @@ function getServerBaseUrl(): string {
     return rtrim($proto . '://' . $host, '/');
 }
 
-// Tạo URL đích đến claim.php kèm token dùng 1 lần
-function buildClaimCallbackUrl(string $stepToken): string {
-    return getServerBaseUrl() . '/claim.php?k=' . rawurlencode($stepToken);
+function getKeygenSigningSecret(): string {
+    $envSecret = (string)(getenv('KEYGEN_HMAC_SECRET') ?: '');
+    if ($envSecret !== '') return $envSecret;
+    return hash('sha256', (defined('DB_PASS') ? DB_PASS : '') . '|' . LINK4M_API_TOKEN . '|chimera_v21_hmac');
+}
+
+function getClientUaHash(): string {
+    return hash('sha256', (string)($_SERVER['HTTP_USER_AGENT'] ?? 'unknown'));
+}
+
+function getKeygenCsrfToken(): string {
+    if (session_status() !== PHP_SESSION_ACTIVE) {
+        session_start();
+    }
+    if (empty($_SESSION['keygen_csrf']) || !is_string($_SESSION['keygen_csrf']) || strlen($_SESSION['keygen_csrf']) < 32) {
+        $_SESSION['keygen_csrf'] = bin2hex(random_bytes(24));
+    }
+    return $_SESSION['keygen_csrf'];
+}
+
+function verifyKeygenCsrfToken(string $token): bool {
+    if (session_status() !== PHP_SESSION_ACTIVE) {
+        session_start();
+    }
+    $expected = (string)($_SESSION['keygen_csrf'] ?? '');
+    return $expected !== '' && $token !== '' && hash_equals($expected, $token);
+}
+
+function computeClaimCallbackSig(string $stepToken, string $ticketId, string $uaHash): string {
+    return substr(hash_hmac('sha256', $stepToken . '|' . $ticketId . '|' . $uaHash, getKeygenSigningSecret()), 0, 32);
+}
+
+// Tạo URL đích đến claim.php kèm token dùng 1 lần + chữ ký HMAC gắn với ticket & User-Agent
+function buildClaimCallbackUrl(string $stepToken, string $ticketId = '', string $uaHash = ''): string {
+    $url = getServerBaseUrl() . '/claim.php?k=' . rawurlencode($stepToken);
+    if ($ticketId !== '') {
+        $sig = computeClaimCallbackSig($stepToken, $ticketId, $uaHash !== '' ? $uaHash : getClientUaHash());
+        $url .= '&s=' . rawurlencode($sig);
+    }
+    return $url;
+}
+
+// Tự động giải link trang ImgBB (https://ibb.co/xxxx) sang link ảnh trực tiếp (https://i.ibb.co/...)
+function resolveImgbbUrl(string $url): string {
+    $u = trim($url);
+    if ($u === '' || !preg_match('#^https?://(?:www\.)?ibb\.co/[A-Za-z0-9_-]+/?$#i', $u)) {
+        return $u;
+    }
+    $html = '';
+    if (function_exists('curl_init')) {
+        $ch = curl_init($u);
+        curl_setopt_array($ch, [
+            CURLOPT_RETURNTRANSFER => true,
+            CURLOPT_FOLLOWLOCATION => true,
+            CURLOPT_TIMEOUT        => 6,
+            CURLOPT_CONNECTTIMEOUT => 4,
+            CURLOPT_USERAGENT      => 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/124.0.0.0 Safari/537.36',
+        ]);
+        $html = (string)curl_exec($ch);
+        curl_close($ch);
+    } else {
+        $html = (string)@file_get_contents($u);
+    }
+    if ($html !== '') {
+        if (preg_match('#<meta[^>]+property=["']og:image["'][^>]+content=["'](https?://i\.ibb\.co/[^"']+)["']#i', $html, $m)) {
+            return html_entity_decode($m[1], ENT_QUOTES, 'UTF-8');
+        }
+        if (preg_match('#https?://i\.ibb\.co/[A-Za-z0-9/_.-]+\.(?:png|jpe?g|webp|gif)#i', $html, $m)) {
+            return $m[0];
+        }
+    }
+    return $u;
 }
 
 // Gọi API Link4m tạo link rút gọn động
@@ -154,9 +227,13 @@ function createDynamicLaymaUrl(string $destinationUrl, string $fallbackUrl = '')
         }
     }
 
-    // 2. FALLBACK BẤT TỬ: Nếu IP của server Render bị Cloudflare của Layma chặn,
-    // trả về trực tiếp Quicklink (format=redirect) để trình duyệt của người dùng tự mở và chuyển hướng!
-    return "https://api.layma.net/api/admin/shortlink/quicklink?tokenUser={$apiToken}&format=redirect&url={$originUrl}&link_du_phong={$duPhong}";
+    // KHÔNG BAO GIỜ trả quicklink format=redirect về trình duyệt vì sẽ làm lộ LAYMA_API_TOKEN và URL đích claim.php?k=... (dễ bị bypass)!
+    // Nếu API Layma lỗi tạm thời, chuyển sang Link4m động để vẫn bảo mật tuyệt đối step_token.
+    try {
+        return createDynamicLink4mUrl($destinationUrl, $fallbackUrl);
+    } catch (Throwable $e) {
+        throw new RuntimeException('Không thể khởi tạo link vượt Layma.net lúc này. Vui lòng thử lại sau ít giây!');
+    }
 }
 
 // ==========================================================
@@ -243,6 +320,7 @@ function initClaimTicketsTable(): void {
     $pdo->exec("CREATE INDEX IF NOT EXISTS idx_keygen_tickets_owner ON keygen_tickets (session_hash, ip, created_at)");
     try { $pdo->exec("ALTER TABLE keygen_tickets ADD COLUMN step_token TEXT DEFAULT ''"); } catch (Throwable $e) {}
     try { $pdo->exec("ALTER TABLE keygen_tickets ADD COLUMN current_short_url TEXT DEFAULT ''"); } catch (Throwable $e) {}
+    try { $pdo->exec("ALTER TABLE keygen_tickets ADD COLUMN ua_hash TEXT DEFAULT ''"); } catch (Throwable $e) {}
 }
 
 function claimTicketSessionHash(): string {
@@ -260,7 +338,8 @@ function createClaimTicket(string $ip, string $game, string $durationKey, array 
     $ticketId = bin2hex(random_bytes(24));
     $stepToken = bin2hex(random_bytes(16));
 
-    $callbackUrl = buildClaimCallbackUrl($stepToken);
+    $uaHash = getClientUaHash();
+    $callbackUrl = buildClaimCallbackUrl($stepToken, $ticketId, $uaHash);
     $shortUrl = createDynamicLink4mUrl($callbackUrl, $fallbackShortlink);
 
     $pdo->beginTransaction();
@@ -272,12 +351,12 @@ function createClaimTicket(string $ip, string $game, string $durationKey, array 
 
         $stmt = $pdo->prepare("INSERT INTO keygen_tickets
             (ticket_id, session_hash, ip, game, duration, duration_seconds, layma_total,
-             layma_remaining, stage, created_at, updated_at, link4m_started_at, layma_started_at, step_token, current_short_url)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'ready_link4m', ?, ?, NULL, NULL, ?, ?)");
+             layma_remaining, stage, created_at, updated_at, link4m_started_at, layma_started_at, step_token, current_short_url, ua_hash)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'ready_link4m', ?, ?, NULL, NULL, ?, ?, ?)");
         $stmt->execute([
             $ticketId, $sessionHash, $ip, $game, $durationKey,
             (int)$durationCfg['seconds'], (int)$durationCfg['layma_passes'],
-            (int)$durationCfg['layma_passes'], $now, $now, $stepToken, $shortUrl
+            (int)$durationCfg['layma_passes'], $now, $now, $stepToken, $shortUrl, $uaHash
         ]);
         $pdo->commit();
     } catch (Throwable $e) {
@@ -301,6 +380,7 @@ function createClaimTicket(string $ip, string $game, string $durationKey, array 
         'layma_started_at'  => null,
         'step_token'        => $stepToken,
         'current_short_url' => $shortUrl,
+        'ua_hash'           => $uaHash,
     ];
 }
 
@@ -311,7 +391,7 @@ function getCurrentClaimTicket(string $ip): ?array {
     $stmt = $pdo->prepare("SELECT ticket_id, session_hash, ip, game, duration,
             duration_seconds, layma_total, layma_remaining, stage,
             created_at AS created, updated_at, link4m_started_at, layma_started_at,
-            step_token, current_short_url
+            step_token, current_short_url, ua_hash
         FROM keygen_tickets
         WHERE session_hash = ? AND ip = ?
           AND stage NOT IN ('completed', 'superseded', 'expired', 'invalid')
@@ -327,6 +407,7 @@ function getCurrentClaimTicket(string $ip): ?array {
     }
     $ticket['step_token'] = (string)($ticket['step_token'] ?? '');
     $ticket['current_short_url'] = (string)($ticket['current_short_url'] ?? '');
+    $ticket['ua_hash'] = (string)($ticket['ua_hash'] ?? '');
     return $ticket;
 }
 
