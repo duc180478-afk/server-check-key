@@ -7,6 +7,8 @@ require_once __DIR__ . '/keygen_functions.php';
 session_start();
 
 $ip = getClientIp();
+$uaHash = getClientUaHash();
+$keygenCsrf = getKeygenCsrfToken();
 $pageMode = 'error';
 $blockedMsg = '';
 $keyText = null;
@@ -71,7 +73,7 @@ $issueKey = function (array $activeTicket) use (&$pageMode, &$blockedMsg, &$keyT
 
 if (!is_array($ticket)) {
     $blockedMsg = 'Không tìm thấy phiên lấy key. Hãy bắt đầu từ trang GetKey.';
-} elseif (($ticket['ip'] ?? '') !== $ip) {
+} elseif (($ticket['ip'] ?? '') !== $ip || (($ticket['ua_hash'] ?? '') !== '' && !hash_equals($ticket['ua_hash'], $uaHash))) {
     setClaimTicketStatus($ticket, 'invalid');
     $blockedMsg = 'Phiên lấy key không hợp lệ với kết nối hiện tại. Vui lòng tạo yêu cầu mới!';
 } elseif (time() - (int)($ticket['created'] ?? 0) > KEYGEN_TICKET_TTL_SECONDS) {
@@ -93,12 +95,16 @@ if (!is_array($ticket)) {
 
         $stage = (string)($ticket['stage'] ?? '');
         $returnedToken = trim((string)($_GET['k'] ?? ''));
+        $returnedSig   = trim((string)($_GET['s'] ?? ''));
         $expectedToken = (string)($ticket['step_token'] ?? '');
+        $expectedSig   = ($expectedToken !== '' && !empty($ticket['ticket_id']))
+            ? computeClaimCallbackSig($expectedToken, (string)$ticket['ticket_id'], (string)($ticket['ua_hash'] ?: $uaHash))
+            : '';
 
-        $prepareNextLaymaStep = function (array &$t) use (&$blockedMsg): bool {
+        $prepareNextLaymaStep = function (array &$t) use (&$blockedMsg, $uaHash): bool {
             $newToken = bin2hex(random_bytes(16));
             try {
-                $shortLayma = createDynamicLaymaUrl(buildClaimCallbackUrl($newToken));
+                $shortLayma = createDynamicLaymaUrl(buildClaimCallbackUrl($newToken, (string)($t['ticket_id'] ?? ''), (string)($t['ua_hash'] ?: $uaHash)));
             } catch (Throwable $e) {
                 $blockedMsg = 'Không thể kết nối API Layma.net lúc này. Vui lòng tải lại trang để thử lại!';
                 return false;
@@ -122,7 +128,7 @@ if (!is_array($ticket)) {
             if ($startedAt < 1 || (time() - $startedAt) < KEYGEN_MIN_CLAIM_SECONDS) {
                 setClaimTicketStatus($ticket, 'invalid');
                 $blockedMsg = 'Link4m chưa đủ thời gian tối thiểu 45 giây. Vui lòng tạo yêu cầu mới và vượt link đầy đủ!';
-            } elseif ($expectedToken === '' || $returnedToken === '' || !hash_equals($expectedToken, $returnedToken)) {
+            } elseif ($expectedToken === '' || $returnedToken === '' || !hash_equals($expectedToken, $returnedToken) || ($expectedSig !== '' && !hash_equals($expectedSig, $returnedSig))) {
                 setClaimTicketStatus($ticket, 'invalid');
                 $blockedMsg = 'Phát hiện truy cập trực tiếp không qua Link4m! Vui lòng tạo yêu cầu mới và vượt link hợp lệ.';
             } elseif ($laymaRemaining > 0) {
@@ -158,9 +164,9 @@ if (!is_array($ticket)) {
             } elseif ((time() - $laymaStartedAt) < KEYGEN_MIN_LAYMA_SECONDS) {
                 setClaimTicketStatus($ticket, 'invalid');
                 $blockedMsg = 'Layma.net chưa đủ thời gian tối thiểu 45 giây. Vui lòng tạo yêu cầu mới và hoàn tất lượt link!';
-            } elseif ($expectedToken === '' || $returnedToken === '' || !hash_equals($expectedToken, $returnedToken)) {
+            } elseif ($expectedToken === '' || $returnedToken === '' || !hash_equals($expectedToken, $returnedToken) || ($expectedSig !== '' && !hash_equals($expectedSig, $returnedSig))) {
                 setClaimTicketStatus($ticket, 'invalid');
-                $blockedMsg = 'Xác thực bước Layma.net thất bại (không tìm thấy token vượt link). Vui lòng tạo yêu cầu mới!';
+                $blockedMsg = 'Xác thực bước Layma.net thất bại (token/chữ ký không hợp lệ). Vui lòng tạo yêu cầu mới!';
             } else {
                 $laymaRemaining = max(0, $laymaRemaining - 1);
                 $ticket['layma_started_at'] = null;
@@ -181,7 +187,8 @@ if (!is_array($ticket)) {
                 }
             }
         } elseif ($stage === 'ready_to_issue') {
-            $issueKey($ticket);
+            setClaimTicketStatus($ticket, 'invalid');
+            $blockedMsg = 'Phiên cấp key đã hết hiệu lực. Vui lòng tạo yêu cầu mới từ GetKey!';
         } elseif ($stage === 'issuing') {
             $blockedMsg = 'Vé đang được xử lý. Vui lòng đợi trong giây lát, không bấm Generate thêm lần nữa!';
         } else {
@@ -538,8 +545,8 @@ main{padding:0 6vw 10vh; max-width:680px; margin:0 auto;}
       try {
         const res = await fetch('getkey_action.php', {
           method: 'POST',
-          headers: {'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8'},
-          body: 'action=begin_layma',
+          headers: {'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8', 'X-Requested-With': 'XMLHttpRequest'},
+          body: 'action=begin_layma&csrf=' + encodeURIComponent(<?= json_encode($keygenCsrf) ?>),
           credentials: 'same-origin'
         });
         const data = await res.json();
