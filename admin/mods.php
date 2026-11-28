@@ -158,6 +158,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $title       = trim($_POST['title'] ?? '');
             $description = trim($_POST['description'] ?? 'Mod Skin VIP');
             $image_url   = trim($_POST['image_url'] ?? '');
+            if ($image_url !== '' && preg_match('#^https?://(?:www\.)?ibb\.co/#i', $image_url)) {
+                require_once dirname(__DIR__) . '/keygen_functions.php';
+                $image_url = resolveImgbbUrl($image_url);
+            }
             $file_url    = trim($_POST['file_url'] ?? '');
             $game_type   = in_array($_POST['game_type'] ?? '', ['com.dts.freefireth', 'com.dts.freefiremax', 'com.garena.ffvn'], true)
                            ? $_POST['game_type'] : 'com.dts.freefiremax';
