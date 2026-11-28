@@ -16,7 +16,22 @@ if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
  keygenJson(['status' => 'error', 'message' => 'Phương thức không hợp lệ!'], 405);
 }
 
+// Chống gọi trực tiếp từ script/curl bên ngoài: bắt buộc same-origin + X-Requested-With + CSRF token phiên
+$secFetchSite = strtolower((string)($_SERVER['HTTP_SEC_FETCH_SITE'] ?? ''));
+if ($secFetchSite !== '' && $secFetchSite !== 'same-origin') {
+ keygenJson(['status' => 'error', 'message' => 'Yêu cầu cross-site bị từ chối!'], 403);
+}
+$xhr = strtolower((string)($_SERVER['HTTP_X_REQUESTED_WITH'] ?? ''));
+if ($xhr !== 'xmlhttprequest') {
+ keygenJson(['status' => 'error', 'message' => 'Truy cập trực tiếp không hợp lệ! Vui lòng thao tác trên trang GetKey.'], 403);
+}
+$csrf = (string)($_POST['csrf'] ?? ($_SERVER['HTTP_X_CSRF_TOKEN'] ?? ''));
+if (!verifyKeygenCsrfToken($csrf)) {
+ keygenJson(['status' => 'error', 'message' => 'Phiên bảo mật hết hạn hoặc không hợp lệ. Vui lòng tải lại trang GetKey!'], 403);
+}
+
 $ip = getClientIp();
+$uaHash = getClientUaHash();
 $action = (string)($_POST['action'] ?? 'create');
 
 if ($action === 'begin_link4m' || $action === 'begin_layma') {
@@ -25,8 +40,8 @@ if ($action === 'begin_link4m' || $action === 'begin_layma') {
  }
 
  $ticket = getCurrentClaimTicket($ip);
- if (!is_array($ticket) || ($ticket['ip'] ?? '') !== $ip) {
- keygenJson(['status' => 'error', 'message' => 'Không tìm thấy vé hợp lệ cho lựa chọn này. Hãy bấm Tạo key trên GetKey trước!'], 400);
+ if (!is_array($ticket) || ($ticket['ip'] ?? '') !== $ip || (($ticket['ua_hash'] ?? '') !== '' && !hash_equals($ticket['ua_hash'], $uaHash))) {
+ keygenJson(['status' => 'error', 'message' => 'Không tìm thấy vé hợp lệ cho trình duyệt này. Hãy bấm Tạo key trên GetKey trước!'], 400);
  }
 
  if (time() - (int)($ticket['created'] ?? 0) > KEYGEN_TICKET_TTL_SECONDS) {
