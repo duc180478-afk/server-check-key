@@ -165,7 +165,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $file_url    = trim($_POST['file_url'] ?? '');
             $game_type   = in_array($_POST['game_type'] ?? '', ['com.dts.freefireth', 'com.dts.freefiremax', 'com.garena.ffvn'], true)
                            ? $_POST['game_type'] : 'com.dts.freefiremax';
-            $skin_type   = in_array($_POST['skin_type'] ?? '', ['character', 'gun', 'toy', 'fixlag'], true)
+            $skin_type   = in_array($_POST['skin_type'] ?? '', ['character', 'gun', 'emote', 'toy', 'fixlag'], true)
                            ? $_POST['skin_type'] : 'character';
 
             if ($title === '' || $file_url === '') {
@@ -186,6 +186,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                         'skin_type'   => $skin_type,
                         'file_url'    => $file_url,
                         'image_url'   => $image_url,
+                        'created_at'  => (string)time(),
                     ]);
                     saveServerEncryptedChmr($dataChmrPath, $items);
                     $flash = "Đã thêm Mod #{$newId} và mã hoá lại file data.chmr bằng Chimera-VM!";
@@ -386,7 +387,8 @@ th{font-family:"IBM Plex Mono",monospace;font-size:10px;text-transform:uppercase
               <option value="character" <?= $st === 'character' ? 'selected' : '' ?>>character — Nhân vật / Trang phục</option>
               <option value="gun"       <?= $st === 'gun'       ? 'selected' : '' ?>>gun — Skin súng</option>
               <option value="toy"       <?= $st === 'toy'       ? 'selected' : '' ?>>toy — Định vị / Vật phẩm</option>
-              <option value="fixlag"    <?= $st === 'fixlag'    ? 'selected' : '' ?>>fixlag — Fix lag</option>
+              <option value="emote"     <?= $st === 'emote'     ? 'selected' : '' ?>>emote — Hành động (Emote)</option>
+                <option value="fixlag"    <?= $st === 'fixlag'    ? 'selected' : '' ?>>fixlag — Fix lag</option>
             </select>
           </div>
         </div>
