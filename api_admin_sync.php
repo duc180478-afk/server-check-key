@@ -152,7 +152,8 @@ function syncNormalizeItem(array $raw, ?array $existing = null): ?array {
     $title = trim((string)($raw['title'] ?? ($existing['title'] ?? ('Mod ' . $id))));
     $desc  = (string)($raw['description'] ?? ($existing['description'] ?? ''));
     $gtype = trim((string)($raw['game_type'] ?? ($existing['game_type'] ?? 'com.dts.freefireth')));
-    $stype = trim((string)($raw['skin_type'] ?? ($existing['skin_type'] ?? 'character')));
+    $stype = strtolower(trim((string)($raw['skin_type'] ?? ($existing['skin_type'] ?? 'character'))));
+    if ($stype === 'hanhdong' || $stype === 'emotes') $stype = 'emote';
 
     $fileUrl = trim((string)($raw['file_url'] ?? ($raw['file_mf'] ?? '')));
     if ($fileUrl === '' && $existing !== null) {
@@ -164,7 +165,12 @@ function syncNormalizeItem(array $raw, ?array $existing = null): ?array {
         $imgUrl = trim((string)($existing['image_url'] ?? ''));
     }
 
-    return [
+    $createdAt = trim((string)($raw['created_at'] ?? ($existing['created_at'] ?? '')));
+    if ($createdAt === '' && $existing === null) {
+        $createdAt = (string)time();
+    }
+
+    $out = [
         'id'          => $id,
         'title'       => $title,
         'description' => $desc,
@@ -173,6 +179,10 @@ function syncNormalizeItem(array $raw, ?array $existing = null): ?array {
         'file_url'    => $fileUrl,
         'image_url'   => $imgUrl,
     ];
+    if ($createdAt !== '') {
+        $out['created_at'] = $createdAt;
+    }
+    return $out;
 }
 
 $action = strtolower(trim((string)($input['action'] ?? 'list')));
