@@ -192,4 +192,72 @@ class ChimeraServerShield {
         } catch (Throwable $e) {}
     }
 
+
+    public static function getActiveBans(int $limit = 100): array {
+        $out = [];
+        try {
+            self::initTables();
+            $pdo = Database::getConnection();
+            $now = time();
+            $st = $pdo->prepare("SELECT target, reason, expires_at FROM chimera_bans WHERE expires_at > ? ORDER BY expires_at DESC LIMIT " . (int)$limit);
+            $st->execute([$now]);
+            foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $r) {
+                $r['status'] = 'active';
+                $out[] = $r;
+            }
+            $st2 = $pdo->prepare("SELECT target, reason, ban_at AS expires_at FROM chimera_delayed_bans ORDER BY ban_at ASC LIMIT " . (int)$limit);
+            $st2->execute();
+            foreach ($st2->fetchAll(PDO::FETCH_ASSOC) as $r) {
+                $r['status'] = 'pending';
+                $out[] = $r;
+            }
+        } catch (Throwable $e) {}
+        return $out;
+    }
+
+    public static function getRecentLogs(int $limit = 80): array {
+        try {
+            self::initTables();
+            $pdo = Database::getConnection();
+            $st = $pdo->query("SELECT id, ip, hwid, key_val, reason, created_at FROM chimera_crack_logs ORDER BY created_at DESC LIMIT " . (int)$limit);
+            return $st ? $st->fetchAll(PDO::FETCH_ASSOC) : [];
+        } catch (Throwable $e) {
+            return [];
+        }
+    }
+
+    public static function unbanTarget(string $target): void {
+        if ($target === '') return;
+        try {
+            self::initTables();
+            $pdo = Database::getConnection();
+            $pdo->prepare("DELETE FROM chimera_bans WHERE target = ?")->execute([$target]);
+            $pdo->prepare("DELETE FROM chimera_delayed_bans WHERE target = ?")->execute([$target]);
+        } catch (Throwable $e) {}
+    }
+
+    public static function clearAllLogs(): void {
+        try {
+            self::initTables();
+            $pdo = Database::getConnection();
+            $pdo->exec("DELETE FROM chimera_crack_logs");
+        } catch (Throwable $e) {}
+    }
+
+    public static function explainReason(string $reason): string {
+        $map = [
+            'frida_silent_trap'      => 'Phát hiện Frida / Hook hàm C++ (Silent Trap)',
+            'invalid_apk_cert'       => 'Sai chữ ký APK (bản Debug chưa whitelist hoặc APK bị mod lại)',
+            'raw_chmr_blocked'       => 'Gọi thẳng ?raw_chmr=1 khi bật Strict Shield (tự auto-ban IP)',
+            'client_shield_tripped'  => 'Shield trong App báo bị patch / debugger / dump RAM',
+            'invalid_hmac_signature' => 'Sai chữ ký HMAC-SHA256 (request giả mạo)',
+            'replay_or_expired_nonce'=> 'Replay request hoặc đồng hồ máy lệch > 120 giây',
+            'invalid_session_proof'  => 'Patch bỏ qua bước Check Key / sai Session Proof',
+            'debug_bypass_rejected'  => 'Gửi key DEBUG_BYPASS khi Server không cho phép Debug',
+            'missing_signature'      => 'Thiếu chữ ký bảo mật (gọi API thủ công bằng curl/trình duyệt)',
+            'invalid_app'            => 'Sai tham số app',
+            'banned_cracker'         => 'IP hoặc HWID đang nằm trong danh sách Ban',
+        ];
+        return $map[$reason] ?? $reason;
+    }
 }
