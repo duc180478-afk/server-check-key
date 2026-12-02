@@ -332,5 +332,25 @@ if ($action === 'delete') {
     exit;
 }
 
+
+if ($action === 'clear_all') {
+    $current = syncLoadItems($writableChmrPath, $seedChmrPath);
+    $prevCount = count($current);
+    $res = syncSaveItems($writableChmrPath, $seedChmrPath, []);
+    if (!$res['ok']) {
+        http_response_code(500);
+        echo json_encode(['status' => 'error', 'error' => 'clear_failed'], JSON_UNESCAPED_UNICODE);
+        exit;
+    }
+    echo json_encode([
+        'status'      => 'ok',
+        'cleared'     => $prevCount,
+        'total'       => 0,
+        'chmr_size'   => $res['size'],
+        'chmr_sha256' => $res['sha256'],
+    ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+    exit;
+}
+
 http_response_code(400);
 echo json_encode(['status' => 'error', 'error' => 'unknown_action'], JSON_UNESCAPED_UNICODE);
