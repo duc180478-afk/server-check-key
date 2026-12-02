@@ -1,10 +1,8 @@
-# .htaccess — cho phép truy cập trang khong can .php & chặn truy cập trực tiếp file thư viện
+# .htaccess — cho phép truy cập trang không cần .php & chỉ chặn file thư viện ở thư mục gốc
 RewriteEngine On
 
-# Chặn truy cập trực tiếp các file nội bộ / thư viện
-<FilesMatch "^(keygen_functions|functions|config|db|integrity|shield_guard|chimera_compiler)\.php$">
-    Require all denied
-</FilesMatch>
+# Chỉ chặn file nội bộ nằm ở thư mục gốc (không chặn /admin/config.php)
+RewriteRule ^(keygen_functions|functions|config|db|integrity|shield_guard|chimera_compiler)\.php$ - [F,L,NC]
 
 RewriteCond %{REQUEST_FILENAME} !-d
 RewriteCond %{REQUEST_FILENAME} !-f
