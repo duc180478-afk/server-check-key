@@ -139,6 +139,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['chimera_shield_action
         ChimeraServerShield::setFlag('allow_debug_bypass', isset($_POST['allow_debug_bypass']));
     } elseif ($act === 'clear_bans') {
         ChimeraServerShield::clearAllBans();
+    } elseif ($act === 'unban_one') {
+        ChimeraServerShield::unbanTarget(trim((string)($_POST['target'] ?? '')));
+    } elseif ($act === 'clear_logs') {
+        ChimeraServerShield::clearAllLogs();
     }
     header('Location: ' . $_SERVER['PHP_SELF'] . '?shield_saved=1');
     exit;
@@ -146,6 +150,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['chimera_shield_action
 $shieldStrictOn = ChimeraServerShield::getFlag('strict_shield', defined('CHIMERA_STRICT_SHIELD') ? CHIMERA_STRICT_SHIELD : true);
 $shieldDebugOn  = ChimeraServerShield::getFlag('allow_debug_bypass', defined('CHIMERA_ALLOW_DEBUG_BYPASS') ? CHIMERA_ALLOW_DEBUG_BYPASS : false);
 $shieldStats    = ChimeraServerShield::getStats();
+$shieldActiveBans = ChimeraServerShield::getActiveBans(100);
+$shieldRecentLogs = ChimeraServerShield::getRecentLogs(60);
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     if (!verifyCsrfToken($_POST['csrf_token'] ?? '')) {
@@ -303,11 +309,96 @@ th{font-family:"IBM Plex Mono",monospace;font-size:10px;text-transform:uppercase
       </label>
       <button type="submit" style="background:#3b82f6;color:#fff;border:none;border-radius:6px;padding:6px 12px;font-size:12px;font-weight:600;cursor:pointer;">Lưu Shield</button>
     </form>
-    <form method="post" style="margin:0;">
-      <input type="hidden" name="chimera_shield_action" value="clear_bans">
-      <button type="submit" style="background:#27272a;color:#e4e4e7;border:1px solid rgba(255,255,255,0.14);border-radius:6px;padding:6px 10px;font-size:12px;cursor:pointer;">Xóa danh sách Ban</button>
-    </form>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;">
+      <form method="post" style="margin:0;">
+        <input type="hidden" name="chimera_shield_action" value="clear_bans">
+        <button type="submit" style="background:#27272a;color:#e4e4e7;border:1px solid rgba(255,255,255,0.14);border-radius:6px;padding:6px 10px;font-size:12px;cursor:pointer;">Xóa tất cả Ban</button>
+      </form>
+      <form method="post" style="margin:0;" onsubmit="return confirm('Xóa toàn bộ log crack?');">
+        <input type="hidden" name="chimera_shield_action" value="clear_logs">
+        <button type="submit" style="background:#3f1d24;color:#fca5a5;border:1px solid rgba(248,113,113,0.3);border-radius:6px;padding:6px 10px;font-size:12px;cursor:pointer;">Xóa Log Crack</button>
+      </form>
+    </div>
   </div>
+
+  <details style="margin-top:12px;border-top:1px solid rgba(255,255,255,0.1);padding-top:10px;" <?= (!empty($shieldActiveBans) ? 'open' : '') ?>>
+    <summary style="cursor:pointer;font-size:13px;color:#38bdf8;font-weight:600;">
+      Xem chi tiết Danh sách Ban (<?= count($shieldActiveBans) ?>) &amp; Log Crack gần đây (<?= count($shieldRecentLogs) ?>)
+    </summary>
+
+    <div style="margin-top:10px;">
+      <div style="font-size:12px;color:#f87171;font-weight:700;margin-bottom:6px;">IP / HWID ĐANG BỊ BAN (<?= count($shieldActiveBans) ?>)</div>
+      <?php if (empty($shieldActiveBans)): ?>
+        <div style="font-size:12px;color:#9ca3af;margin-bottom:10px;">Hiện không có IP/HWID nào đang bị chặn.</div>
+      <?php else: ?>
+        <div style="overflow-x:auto;margin-bottom:12px;">
+          <table style="width:100%;border-collapse:collapse;font-size:12px;color:#e5e7eb;">
+            <thead>
+              <tr style="border-bottom:1px solid rgba(255,255,255,0.15);color:#9ca3af;">
+                <th style="padding:6px;">Target (IP/HWID)</th>
+                <th style="padding:6px;">Lý do Ban</th>
+                <th style="padding:6px;">Hết hạn / Trạng thái</th>
+                <th style="padding:6px;">Thao tác</th>
+              </tr>
+            </thead>
+            <tbody>
+              <?php foreach ($shieldActiveBans as $b): ?>
+              <tr style="border-bottom:1px solid rgba(255,255,255,0.08);">
+                <td style="padding:6px;"><code><?= htmlspecialchars((string)$b['target']) ?></code></td>
+                <td style="padding:6px;">
+                  <span style="color:#fbbf24;font-weight:600;"><?= htmlspecialchars((string)$b['reason']) ?></span><br>
+                  <span style="color:#9ca3af;font-size:11px;"><?= htmlspecialchars(ChimeraServerShield::explainReason((string)$b['reason'])) ?></span>
+                </td>
+                <td style="padding:6px;"><?= $b['status'] === 'pending' ? 'Chờ ban: ' : '' ?><?= date('d/m H:i:s', (int)$b['expires_at']) ?></td>
+                <td style="padding:6px;">
+                  <form method="post" style="margin:0;">
+                    <input type="hidden" name="chimera_shield_action" value="unban_one">
+                    <input type="hidden" name="target" value="<?= htmlspecialchars((string)$b['target']) ?>">
+                    <button type="submit" style="background:#065f46;color:#fff;border:none;border-radius:5px;padding:4px 8px;font-size:11px;cursor:pointer;">Gỡ Ban</button>
+                  </form>
+                </td>
+              </tr>
+              <?php endforeach; ?>
+            </tbody>
+          </table>
+        </div>
+      <?php endif; ?>
+
+      <div style="font-size:12px;color:#fbbf24;font-weight:700;margin-bottom:6px;">LOG CRACK / CHẶN GẦN NHẤT (<?= count($shieldRecentLogs) ?>)</div>
+      <?php if (empty($shieldRecentLogs)): ?>
+        <div style="font-size:12px;color:#9ca3af;">Chưa có log crack nào.</div>
+      <?php else: ?>
+        <div style="overflow-x:auto;max-height:300px;overflow-y:auto;">
+          <table style="width:100%;border-collapse:collapse;font-size:11.5px;color:#e5e7eb;">
+            <thead>
+              <tr style="border-bottom:1px solid rgba(255,255,255,0.15);color:#9ca3af;">
+                <th style="padding:5px;">Thời gian</th>
+                <th style="padding:5px;">IP</th>
+                <th style="padding:5px;">HWID / Key</th>
+                <th style="padding:5px;">Lý do phát hiện</th>
+              </tr>
+            </thead>
+            <tbody>
+              <?php foreach ($shieldRecentLogs as $lg): ?>
+              <tr style="border-bottom:1px solid rgba(255,255,255,0.06);">
+                <td style="padding:5px;white-space:nowrap;"><?= date('d/m H:i:s', (int)$lg['created_at']) ?></td>
+                <td style="padding:5px;"><code><?= htmlspecialchars((string)$lg['ip']) ?></code></td>
+                <td style="padding:5px;">
+                  <code><?= htmlspecialchars((string)($lg['hwid'] ?: '-')) ?></code>
+                  <?php if (!empty($lg['key_val'])): ?><br><span style="color:#93c5fd;">Key: <?= htmlspecialchars((string)$lg['key_val']) ?></span><?php endif; ?>
+                </td>
+                <td style="padding:5px;">
+                  <span style="color:#f87171;font-weight:600;"><?= htmlspecialchars((string)$lg['reason']) ?></span> —
+                  <span style="color:#d1d5db;"><?= htmlspecialchars(ChimeraServerShield::explainReason((string)$lg['reason'])) ?></span>
+                </td>
+              </tr>
+              <?php endforeach; ?>
+            </tbody>
+          </table>
+        </div>
+      <?php endif; ?>
+    </div>
+  </details>
 </div>
 
 <div class="bar">
