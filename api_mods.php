@@ -67,16 +67,9 @@ function loadLatestChimeraEnvelopeBin(): string {
     return ChimeraServerCompiler::compileStringToEnvelope("[]");
 }
 
-// Khóa cứng ?raw_chmr=1 để kẻ crack không thể curl trực tiếp file data.chmr
-if (isset($_GET['raw_chmr']) && $_GET['raw_chmr'] === '1') {
-    if (ChimeraServerShield::getFlag('strict_shield', defined('CHIMERA_STRICT_SHIELD') ? CHIMERA_STRICT_SHIELD : true)) {
-        ChimeraServerShield::rejectCracker('raw_chmr_blocked', $ip, '', '', true);
-    }
-    $bin = loadLatestChimeraEnvelopeBin();
-    header('Content-Type: application/octet-stream');
-    header('Content-Length: ' . strlen($bin));
-    echo $bin;
-    exit;
+// Khóa cứng hoàn toàn ?raw_chmr=1 (không cho tải tĩnh data.chmr không qua xác thực Key + HWID)
+if (isset($_GET['raw_chmr'])) {
+    ChimeraServerShield::rejectCracker('raw_chmr_blocked', $ip, '', '', true);
 }
 
 if (!checkRateLimit('api_mods_' . $ip, 60, 60)) {
@@ -172,17 +165,71 @@ if ($ts !== 0 && $nonce !== '' && $sig !== '') {
     if ($key === 'DEBUG_BYPASS' && !$allowDebug) {
         ChimeraServerShield::rejectCracker('debug_bypass_rejected', $ip, $hwid, $key, true);
     }
-    if ($key !== '' && $key !== 'DEBUG_BYPASS') {
-        $kd = getKeyByKey($key);
-        if (!$kd || strtolower($kd['status'] ?? '') !== 'active') {
+}
+
+// BẮT BUỘC có Key + HWID hợp lệ mới được trả gói data.chmr (chống cắt login / gửi key rỗng)
+if ($key === '' || $hwid === '') {
+    http_response_code(403);
+    echo json_encode(['error' => 'missing_key_or_hwid']);
+    exit;
+}
+
+if ($key !== 'DEBUG_BYPASS' || !$allowDebug) {
+    $kd = getKeyByKey($key);
+    if (!$kd || strtolower((string)($kd['status'] ?? '')) !== 'active') {
+        http_response_code(403);
+        echo json_encode(['error' => 'key_invalid']);
+        exit;
+    }
+    if (!empty($kd['expires_at']) && strtotime($kd['expires_at']) < time()) {
+        http_response_code(403);
+        echo json_encode(['error' => 'key_expired']);
+        exit;
+    }
+    // Kiểm tra khớp HWID đã gắn với Key (hỗ trợ cả cột bound_hwid và danh sách JSON/CSV hwids)
+    $boundList = [];
+    if (!empty($kd['bound_hwid'])) {
+        $boundList[] = trim((string)$kd['bound_hwid']);
+    }
+    if (!empty($kd['hwids'])) {
+        $rawHwids = trim((string)$kd['hwids']);
+        $decHwids = json_decode($rawHwids, true);
+        if (is_array($decHwids)) {
+            foreach ($decHwids as $bh) {
+                if (is_string($bh) && trim($bh) !== '') $boundList[] = trim($bh);
+            }
+        } elseif ($rawHwids !== '') {
+            foreach (explode(',', $rawHwids) as $bh) {
+                if (trim($bh) !== '') $boundList[] = trim($bh);
+            }
+        }
+    }
+    $boundList = array_values(array_unique($boundList));
+    if (empty($boundList) || !in_array($hwid, $boundList, true)) {
+        http_response_code(403);
+        echo json_encode(['error' => 'hwid_mismatch']);
+        exit;
+    }
+    // Kiểm tra khớp nhóm App (modskin / ff_family)
+    $dbApp = strtolower(trim((string)($kd['app'] ?? '')));
+    if ($dbApp !== '' && $dbApp !== 'modskin' && !(function_exists('is_ff_family') && is_ff_family($dbApp))) {
+        http_response_code(403);
+        echo json_encode(['error' => 'app_mismatch']);
+        exit;
+    }
+    // Khi bật Strict Shield, bắt buộc có sid + sproof khớp session_token từ api_check.php
+    if ($strict) {
+        $sidIn    = trim((string)($input['sid'] ?? ''));
+        $sproofIn = strtolower(trim((string)($input['sproof'] ?? '')));
+        if ($sidIn === '' || $sproofIn === '') {
             http_response_code(403);
-            echo json_encode(['error' => 'key_invalid']);
+            echo json_encode(['error' => 'missing_session_proof']);
             exit;
         }
-        if (!empty($kd['expires_at']) && strtotime($kd['expires_at']) < time()) {
-            http_response_code(403);
-            echo json_encode(['error' => 'key_expired']);
-            exit;
+        $expectedGk = substr(hash_hmac('sha256', 'gk|' . $sidIn, $APP_SECRET), 0, 32);
+        $expectedProof = hash_hmac('sha256', $sidIn . '|' . $nonce . '|' . $ts, $expectedGk);
+        if (!hash_equals($expectedProof, $sproofIn)) {
+            ChimeraServerShield::rejectCracker('invalid_session_proof', $ip, $hwid, $key, true);
         }
     }
 }
